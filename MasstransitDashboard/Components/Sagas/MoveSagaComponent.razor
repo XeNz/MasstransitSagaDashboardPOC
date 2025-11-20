@@ -1,0 +1,533 @@
+@using System.Text.Json
+@using MassTransit
+@using MasstransitDashboard.Data
+@using MasstransitDashboard.Sagas
+@using MasstransitDashboard.Sagas.Events
+@using MasstransitDashboard.Components.Shared
+@using Microsoft.EntityFrameworkCore
+@inject IDbContextFactory<ReadOnlySagaDbContext> DbContextFactory
+@inject IBus Bus
+@inject ILogger<MoveSagaComponent> Logger
+@inject PersistentComponentState ApplicationState
+@implements IDisposable
+@rendermode InteractiveServer
+
+<SagaErrorBoundary>
+<FluentStack Orientation="Orientation.Vertical" VerticalGap="20">
+    <FluentCard>
+        <FluentStack Orientation="Orientation.Vertical" VerticalGap="12">
+            <FluentLabel Typo="Typography.H5">Start New Move Processing</FluentLabel>
+
+            <FluentStack Orientation="Orientation.Horizontal" HorizontalGap="12">
+                <FluentButton Appearance="Appearance.Accent"
+                              @onclick="StartNewSaga"
+                              Disabled="@isStarting">
+                    @if (isStarting)
+                    {
+                        <span>⟳ </span>
+                    }
+                    Start Move Processing
+                </FluentButton>
+            </FluentStack>
+
+            @if (!string.IsNullOrEmpty(startMessage))
+            {
+                <FluentMessageBar Intent="MessageIntent.Success">
+                    @startMessage
+                </FluentMessageBar>
+            }
+        </FluentStack>
+    </FluentCard>
+
+    <FluentStack Orientation="Orientation.Horizontal" HorizontalGap="12" VerticalAlignment="VerticalAlignment.Center">
+        <FluentButton Appearance="Appearance.Neutral"
+                      @onclick="RefreshSagas"
+                      Disabled="@isLoading">
+            @if (isLoading)
+            {
+                <span>⟳ </span>
+            }
+            Refresh
+        </FluentButton>
+        <FluentLabel>Auto-refresh in @countdown seconds</FluentLabel>
+    </FluentStack>
+
+    @if (allSagas == null)
+    {
+        <FluentProgressRing>Loading...</FluentProgressRing>
+    }
+    else if (activeSagas.Count == 0 && completedSagas.Count == 0)
+    {
+        <FluentMessageBar Intent="MessageIntent.Info">
+            No move sagas found. Start a new move processing to see it here.
+        </FluentMessageBar>
+    }
+    else
+    {
+        @if (activeSagas.Count > 0)
+        {
+            <FluentLabel Typo="Typography.H5">Active Sagas (@activeSagas.Count)</FluentLabel>
+        }
+        else
+        {
+            <FluentLabel Typo="Typography.H5">No Active Sagas</FluentLabel>
+        }
+
+        @if (activeSagas.Count > 0)
+        {
+        <FluentDataGrid Items="@activeSagas.AsQueryable()" GridTemplateColumns="1fr 1fr 0.8fr 1.5fr 1.5fr 1fr 1fr 1.2fr 1.2fr 1.5fr" Style="width: 100%;" RowClass="@(saga => IsFreshRecord(saga) ? "fresh-row" : "")" ItemKey="@(saga => saga.CorrelationId)">
+            <TemplateColumn Title="Correlation ID">
+                <FluentLabel Class="correlation-id">
+                    @context.CorrelationId.ToString()
+                </FluentLabel>
+            </TemplateColumn>
+
+            <TemplateColumn Title="State">
+                <FluentBadge Appearance="@GetStateBadgeAppearance(context.CurrentState)">
+                    @context.CurrentState
+                </FluentBadge>
+            </TemplateColumn>
+
+            <TemplateColumn Title="Retries">
+                @if (context.AttachmentProcessingRetryCount > 0)
+                {
+                    <FluentLabel Class="retry-count">@context.AttachmentProcessingRetryCount</FluentLabel>
+                }
+                else
+                {
+                    <span>-</span>
+                }
+            </TemplateColumn>
+
+            <TemplateColumn Title="Upload Operations">
+                @if (!string.IsNullOrEmpty(context.UploadOperationIds))
+                {
+                    var uploadCount = context.UploadOperationIds.Split(',', StringSplitOptions.RemoveEmptyEntries).Length;
+                    <FluentLabel Class="upload-operation-id">
+                        @uploadCount operation(s)
+                    </FluentLabel>
+                }
+                else
+                {
+                    <span>0</span>
+                }
+            </TemplateColumn>
+
+            <TemplateColumn Title="Document Identifiers">
+                @if (!string.IsNullOrEmpty(context.DocumentIdentifiers))
+                {
+                    <FluentLabel Class="document-identifiers">@context.DocumentIdentifiers</FluentLabel>
+                }
+                else
+                {
+                    <span>-</span>
+                }
+            </TemplateColumn>
+
+            <TemplateColumn Title="Contact Case">
+                @if (!string.IsNullOrEmpty(context.ContactCaseId))
+                {
+                    <FluentLabel Class="contact-case-id">@context.ContactCaseId</FluentLabel>
+                }
+                else
+                {
+                    <span>-</span>
+                }
+            </TemplateColumn>
+
+            <TemplateColumn Title="Move File">
+                @if (!string.IsNullOrEmpty(context.MoveFileId))
+                {
+                    <FluentLabel Class="move-file-id">@context.MoveFileId</FluentLabel>
+                }
+                else
+                {
+                    <span>-</span>
+                }
+            </TemplateColumn>
+
+            <TemplateColumn Title="Created">
+                <span class="created-date">@context.Created.ToString("yyyy-MM-dd HH:mm:ss")</span>
+            </TemplateColumn>
+
+            <TemplateColumn Title="Completed">
+                @if (context.Completed.HasValue)
+                {
+                    <span class="completed-date">@context.Completed.Value.ToString("yyyy-MM-dd HH:mm:ss")</span>
+                }
+                else
+                {
+                    <span>-</span>
+                }
+            </TemplateColumn>
+
+            <TemplateColumn Title="Error">
+                @if (!string.IsNullOrEmpty(context.ErrorMessage))
+                {
+                    <FluentLabel Color="Color.Error" Class="error-message">@context.ErrorMessage</FluentLabel>
+                }
+                else
+                {
+                    <span>-</span>
+                }
+            </TemplateColumn>
+        </FluentDataGrid>
+        }
+
+        @if (completedSagas.Count > 0)
+        {
+            <FluentLabel Typo="Typography.H5" Style="margin-top: 30px;">Completed Sagas (@completedSagas.Count)</FluentLabel>
+            <FluentDataGrid Items="@completedSagas.AsQueryable()" GridTemplateColumns="1fr 1fr 0.8fr 1.5fr 1.5fr 1fr 1fr 1.2fr 1.2fr 1.5fr" Style="width: 100%;" ItemKey="@(saga => saga.CorrelationId)">
+            <TemplateColumn Title="Correlation ID">
+                <FluentLabel Class="correlation-id">
+                    @context.CorrelationId.ToString()
+                </FluentLabel>
+            </TemplateColumn>
+
+            <TemplateColumn Title="Final State">
+                <FluentBadge Appearance="@(context.FinalState == "Completed" ? Appearance.Accent : Appearance.Accent)">
+                    @context.FinalState
+                </FluentBadge>
+            </TemplateColumn>
+
+            <TemplateColumn Title="Retries">
+                @{
+                    var retryCount = GetJsonProperty<int>(context.ContentJson, "AttachmentProcessingRetryCount");
+                    @if (retryCount > 0)
+                    {
+                        <FluentLabel Class="retry-count">@retryCount</FluentLabel>
+                    }
+                    else
+                    {
+                        <span>-</span>
+                    }
+                }
+            </TemplateColumn>
+
+            <TemplateColumn Title="Upload Operations">
+                @{
+                    var uploadOpIds = GetJsonProperty<string>(context.ContentJson, "UploadOperationIds");
+                    if (!string.IsNullOrEmpty(uploadOpIds))
+                    {
+                        var uploadCount = uploadOpIds.Split(',', StringSplitOptions.RemoveEmptyEntries).Length;
+                        <FluentLabel Class="upload-operation-id">
+                            @uploadCount operation(s)
+                        </FluentLabel>
+                    }
+                    else
+                    {
+                        <span>0</span>
+                    }
+                }
+            </TemplateColumn>
+
+            <TemplateColumn Title="Document Identifiers">
+                @{
+                    var docIds = GetJsonProperty<string>(context.ContentJson, "DocumentIdentifiers");
+                    @if (!string.IsNullOrEmpty(docIds))
+                    {
+                        <FluentLabel Class="document-identifiers">@docIds</FluentLabel>
+                    }
+                    else
+                    {
+                        <span>-</span>
+                    }
+                }
+            </TemplateColumn>
+
+            <TemplateColumn Title="Contact Case">
+                @{
+                    var contactCaseId = GetJsonProperty<string>(context.ContentJson, "ContactCaseId");
+                    @if (!string.IsNullOrEmpty(contactCaseId))
+                    {
+                        <FluentLabel Class="contact-case-id">@contactCaseId</FluentLabel>
+                    }
+                    else
+                    {
+                        <span>-</span>
+                    }
+                }
+            </TemplateColumn>
+
+            <TemplateColumn Title="Move File">
+                @{
+                    var moveFileId = GetJsonProperty<string>(context.ContentJson, "MoveFileId");
+                    @if (!string.IsNullOrEmpty(moveFileId))
+                    {
+                        <FluentLabel Class="move-file-id">@moveFileId</FluentLabel>
+                    }
+                    else
+                    {
+                        <span>-</span>
+                    }
+                }
+            </TemplateColumn>
+
+            <TemplateColumn Title="Created">
+                <span class="created-date">@context.Created.ToString("yyyy-MM-dd HH:mm:ss")</span>
+            </TemplateColumn>
+
+            <TemplateColumn Title="Completed">
+                <span class="completed-date">@context.Completed.ToString("yyyy-MM-dd HH:mm:ss")</span>
+            </TemplateColumn>
+
+            <TemplateColumn Title="Error">
+                @{
+                    var errorMsg = GetJsonProperty<string>(context.ContentJson, "ErrorMessage");
+                    @if (!string.IsNullOrEmpty(errorMsg))
+                    {
+                        <FluentLabel Color="Color.Error" Class="error-message">@errorMsg</FluentLabel>
+                    }
+                    else
+                    {
+                        <span>-</span>
+                    }
+                }
+            </TemplateColumn>
+        </FluentDataGrid>
+        }
+    }
+</FluentStack>
+</SagaErrorBoundary>
+
+<style>
+    .fresh-row {
+        animation: highlight 2s ease-in-out;
+    }
+
+    @@keyframes highlight {
+        0%, 100% {
+            background-color: transparent;
+        }
+        50% {
+            background-color: var(--accent-fill-rest);
+            opacity: 0.2;
+        }
+    }
+</style>
+
+@code {
+    private List<MoveDocumentProcessingState>? allSagas;
+    private List<MoveDocumentProcessingState> activeSagas => allSagas?.Where(s => string.IsNullOrEmpty(s.CurrentState) || s.CurrentState != "Completed").ToList() ?? new();
+    private List<CompletedSagaArchive> completedSagas = new();
+    private bool isLoading;
+    private bool isStarting;
+    private string startMessage = string.Empty;
+    private int countdown = 5;
+    private Timer? timer;
+    private PersistingComponentStateSubscription persistingSubscription;
+    private HashSet<Guid> freshRecordIds = new();
+    private List<MoveDocumentProcessingState> optimisticSagas = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        persistingSubscription = ApplicationState.RegisterOnPersisting(PersistData);
+
+        // Try to restore both active and completed sagas from persistent state
+        var hasActiveSagas = ApplicationState.TryTakeFromJson<List<MoveDocumentProcessingState>>("moveSagas", out var restoredActive);
+        var hasCompletedSagas = ApplicationState.TryTakeFromJson<List<CompletedSagaArchive>>("moveCompletedSagas", out var restoredCompleted);
+
+        if (!hasActiveSagas || !hasCompletedSagas)
+        {
+            await RefreshSagas();
+        }
+        else
+        {
+            allSagas = restoredActive;
+            completedSagas = restoredCompleted ?? new();
+            Logger.LogInformation("Restored {Active} active and {Completed} completed move sagas from persistent state",
+                allSagas?.Count ?? 0, completedSagas.Count);
+        }
+
+        StartAutoRefresh();
+    }
+
+    private Task PersistData()
+    {
+        ApplicationState.PersistAsJson("moveSagas", allSagas);
+        ApplicationState.PersistAsJson("moveCompletedSagas", completedSagas);
+        return Task.CompletedTask;
+    }
+
+    private void StartAutoRefresh()
+    {
+        timer = new Timer(async _ =>
+            {
+                countdown--;
+                if (countdown <= 0)
+                {
+                    countdown = 5;
+                    await InvokeAsync(async () =>
+                    {
+                        await RefreshSagas();
+                        StateHasChanged();
+                    });
+                }
+                else
+                {
+                    await InvokeAsync(StateHasChanged);
+                }
+            },
+            null,
+            TimeSpan.FromSeconds(1),
+            TimeSpan.FromSeconds(1));
+    }
+
+    private async Task RefreshSagas()
+    {
+        isLoading = true;
+        try
+        {
+            await using var dbContext = await DbContextFactory.CreateDbContextAsync();
+
+            // Load active sagas
+            var dbSagas = await dbContext.Set<MoveDocumentProcessingState>()
+                .OrderByDescending(x => x.Created)
+                .ToListAsync();
+
+            // Load completed/archived sagas
+            completedSagas = await dbContext.Set<CompletedSagaArchive>()
+                .Where(s => s.SagaType == "Move")
+                .OrderByDescending(x => x.Completed)
+                .Take(50)
+                .ToListAsync();
+
+            // Build set of all saga IDs found in database (both active and completed)
+            var dbSagaIds = dbSagas.Select(s => s.CorrelationId).ToHashSet();
+            var completedSagaIds = completedSagas.Select(s => s.CorrelationId).ToHashSet();
+            var allDbSagaIds = dbSagaIds.Union(completedSagaIds).ToHashSet();
+
+            // Remove optimistic sagas that are now in the database
+            optimisticSagas.RemoveAll(o => allDbSagaIds.Contains(o.CorrelationId));
+
+            // Also clean up old optimistic records (older than 30 seconds)
+            optimisticSagas.RemoveAll(o => (DateTime.UtcNow - o.Created).TotalSeconds > 30);
+
+            // Merge remaining optimistic sagas with DB sagas and ensure uniqueness by CorrelationId
+            allSagas = optimisticSagas.Concat(dbSagas)
+                .GroupBy(s => s.CorrelationId)
+                .Select(g => g.First())
+                .OrderByDescending(x => x.Created)
+                .ToList();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Error loading move sagas");
+        }
+        finally
+        {
+            isLoading = false;
+        }
+    }
+
+    private async Task StartNewSaga()
+    {
+        isStarting = true;
+        startMessage = string.Empty;
+
+        try
+        {
+            // Generate random number of upload operations (0-3)
+            var uploadCount = Random.Shared.Next(0, 4);
+            var uploadOperationIds = Enumerable.Range(0, uploadCount)
+                .Select(_ => Guid.NewGuid())
+                .ToList();
+
+            var correlationId = Guid.NewGuid();
+
+            // Create optimistic saga immediately
+            var optimisticSaga = new MoveDocumentProcessingState
+            {
+                CorrelationId = correlationId,
+                UploadOperationIds = string.Join(",", uploadOperationIds),
+                Created = DateTime.UtcNow,
+                CurrentState = "Initial",
+                AttachmentProcessingRetryCount = 0
+            };
+
+            // Add to optimistic list and fresh records
+            optimisticSagas.Add(optimisticSaga);
+            freshRecordIds.Add(correlationId);
+
+            // Update display immediately
+            allSagas = optimisticSagas.Concat(allSagas ?? new List<MoveDocumentProcessingState>())
+                .OrderByDescending(x => x.Created)
+                .ToList();
+            StateHasChanged();
+
+            // Remove from fresh records after 10 seconds
+            _ = Task.Delay(10000).ContinueWith(_ =>
+            {
+                freshRecordIds.Remove(correlationId);
+                InvokeAsync(StateHasChanged);
+            });
+
+            // Publish the event
+            await Bus.Publish(new StartDocumentProcessing
+            {
+                CorrelationId = correlationId,
+                UploadOperationIds = uploadOperationIds
+            });
+
+            var uploadCountMsg = uploadCount == 0 ? "no upload operations" : $"{uploadCount} upload operation(s)";
+            startMessage = $"Started Move saga with Correlation ID: {correlationId} with {uploadCountMsg}";
+            Logger.LogInformation("Started new Move saga: {CorrelationId} with {UploadCount} upload operations",
+                correlationId,
+                uploadCount);
+
+            // Refresh after a short delay
+            await Task.Delay(500);
+            await RefreshSagas();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Error starting move saga");
+            startMessage = $"Error: {ex.Message}";
+        }
+        finally
+        {
+            isStarting = false;
+        }
+    }
+
+    private bool IsFreshRecord(MoveDocumentProcessingState saga)
+    {
+        return freshRecordIds.Contains(saga.CorrelationId);
+    }
+
+    private static Appearance GetStateBadgeAppearance(string state)
+    {
+        return state switch
+        {
+            "ProcessingAttachments" => Appearance.Accent,
+            "CreatingContactCase" => Appearance.Accent,
+            "CreatingMoveFile" => Appearance.Accent,
+            "Completed" => Appearance.Accent,
+            "Failed" => Appearance.Accent,
+            _ => Appearance.Neutral
+        };
+    }
+
+    private T GetJsonProperty<T>(string json, string propertyName)
+    {
+        try
+        {
+            var document = JsonDocument.Parse(json);
+            if (document.RootElement.TryGetProperty(propertyName, out var property))
+            {
+                return JsonSerializer.Deserialize<T>(property.GetRawText()) ?? default!;
+            }
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Error parsing JSON property {PropertyName}", propertyName);
+        }
+        return default!;
+    }
+
+    public void Dispose()
+    {
+        timer?.Dispose();
+        persistingSubscription.Dispose();
+    }
+}

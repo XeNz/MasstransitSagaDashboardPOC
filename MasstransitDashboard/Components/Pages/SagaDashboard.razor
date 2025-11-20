@@ -1,0 +1,23 @@
+@page "/"
+@page "/sagas"
+@using MasstransitDashboard.Components.Sagas
+@rendermode InteractiveServer
+
+<PageTitle>Saga Dashboard</PageTitle>
+
+<FluentStack Orientation="Orientation.Vertical" VerticalGap="20">
+    <FluentLabel Typo="Typography.H3">Saga Dashboard</FluentLabel>
+
+    <FluentTabs @bind-ActiveTabId="@activeTabId">
+        <FluentTab Label="Move Sagas" Id="move">
+            <MoveSagaComponent />
+        </FluentTab>
+        <FluentTab Label="Rectification Sagas" Id="rectification">
+            <RectificationSagaComponent />
+        </FluentTab>
+    </FluentTabs>
+</FluentStack>
+
+@code {
+    private string activeTabId = "move";
+}

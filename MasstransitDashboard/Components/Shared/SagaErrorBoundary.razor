@@ -1,0 +1,51 @@
+@using Microsoft.AspNetCore.Components.Web
+@inherits ErrorBoundary
+
+@if (CurrentException is null)
+{
+    @ChildContent
+}
+else
+{
+    <FluentStack Orientation="Orientation.Vertical" VerticalGap="16" Style="padding: 20px;">
+        <FluentMessageBar Intent="MessageIntent.Error" Style="width: 100%;">
+            <FluentStack Orientation="Orientation.Vertical" VerticalGap="8">
+                <FluentLabel Typo="Typography.H5">An error occurred</FluentLabel>
+                <FluentLabel>@CurrentException.Message</FluentLabel>
+            </FluentStack>
+        </FluentMessageBar>
+
+        <FluentStack Orientation="Orientation.Horizontal" HorizontalGap="12">
+            <FluentButton Appearance="Appearance.Accent" @onclick="HandleRecover">
+                Reload Component
+            </FluentButton>
+            <FluentButton Appearance="Appearance.Neutral" @onclick="ShowDetails">
+                @(showDetails ? "Hide Details" : "Show Details")
+            </FluentButton>
+        </FluentStack>
+
+        @if (showDetails)
+        {
+            <FluentCard Style="background-color: var(--neutral-layer-2); padding: 16px; overflow: auto; max-height: 400px;">
+                <FluentLabel Typo="Typography.Body" Style="font-family: monospace; white-space: pre-wrap; word-break: break-all;">
+                    @CurrentException.ToString()
+                </FluentLabel>
+            </FluentCard>
+        }
+    </FluentStack>
+}
+
+@code {
+    private bool showDetails = false;
+
+    private void ShowDetails()
+    {
+        showDetails = !showDetails;
+    }
+
+    private void HandleRecover()
+    {
+        showDetails = false;
+        Recover();
+    }
+}

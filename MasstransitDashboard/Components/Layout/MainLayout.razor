@@ -1,0 +1,25 @@
+@inherits LayoutComponentBase
+
+<FluentLayout>
+    <FluentHeader>
+        <FluentStack Orientation="Orientation.Horizontal" HorizontalAlignment="HorizontalAlignment.Right" Style="padding: 8px;">
+            <FluentAnchor Href="https://masstransit.io" Target="_blank" Appearance="Appearance.Hypertext">
+                About MassTransit
+            </FluentAnchor>
+        </FluentStack>
+    </FluentHeader>
+
+    <FluentStack Orientation="Orientation.Horizontal" Style="height: calc(100vh - 50px);">
+        <NavMenu/>
+
+        <FluentBodyContent Style="flex: 1; padding: 24px; overflow-y: auto;">
+            @Body
+        </FluentBodyContent>
+    </FluentStack>
+</FluentLayout>
+
+<div id="blazor-error-ui">
+    An unhandled error has occurred.
+    <a href="" class="reload">Reload</a>
+    <a class="dismiss">🗙</a>
+</div>
